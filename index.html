@@ -1,0 +1,1114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pathogen POV — The Invasibility Story</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body {
+  background:#000;
+  display:flex; align-items:center; justify-content:center;
+  min-height:100vh; overflow:hidden;
+}
+#wrap {
+  position:relative;
+  width: min(100vw, calc(100vh * 1390 / 780));
+}
+canvas { display:block; width:100%; height:auto; cursor:pointer; }
+#hud {
+  position:absolute; bottom:14px; left:50%;
+  transform:translateX(-50%);
+  display:flex; gap:10px; align-items:center;
+}
+.hbtn {
+  background:rgba(0,0,0,0.55); color:#ccc;
+  border:1px solid rgba(255,255,255,0.2);
+  padding:5px 13px; border-radius:20px; cursor:pointer;
+  font:13px Arial; backdrop-filter:blur(8px); transition:.15s;
+}
+.hbtn:hover { background:rgba(255,255,255,0.12); }
+#dots { display:flex; gap:8px; align-items:center; }
+.pdot {
+  width:9px; height:9px; border-radius:50%;
+  border:1.5px solid rgba(255,255,255,0.45);
+  background:transparent; cursor:pointer; transition:.2s;
+}
+.pdot.on { background:rgba(255,255,255,0.88); transform:scale(1.3); }
+#recBtn {
+  background:rgba(180,20,20,0.75); color:#fff;
+  border:1px solid rgba(255,100,100,0.4);
+  padding:5px 14px; border-radius:20px; cursor:pointer;
+  font:bold 13px Arial; backdrop-filter:blur(8px); transition:.15s;
+}
+#recBtn:hover { background:rgba(220,30,30,0.9); }
+#recBtn.recording {
+  background:rgba(220,30,30,0.9);
+  animation: pulse-rec 1s ease-in-out infinite;
+}
+@keyframes pulse-rec {
+  0%,100% { box-shadow:0 0 0 0 rgba(255,60,60,0.6); }
+  50%      { box-shadow:0 0 0 6px rgba(255,60,60,0); }
+}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c"></canvas>
+  <div id="hud">
+    <button class="hbtn" id="prevBtn">◀</button>
+    <div id="dots"></div>
+    <button class="hbtn" id="pauseBtn">⏸</button>
+    <button class="hbtn" id="nextBtn">▶</button>
+    <button id="recBtn">⏺ Record</button>
+  </div>
+</div>
+<script>
+// ═══════════════════════════════════════════════════════════════════════════
+//  PATHOGEN POV  —  5-Act Canvas Animation
+//  Act 0: Intro  |  Act 1: Getting In  |  Act 2: Real Estate
+//  Act 3: Thriving  |  Act 4: The Equation
+// ═══════════════════════════════════════════════════════════════════════════
+
+const W = 1390, H = 780;
+const cv = document.getElementById('c');
+const c  = cv.getContext('2d');
+cv.width = W; cv.height = H;
+
+const ROM = window.matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+// ── Global timing ─────────────────────────────────────────────────────────
+let GT = 0;          // global elapsed ms
+let ST = 0;          // scene-local elapsed ms
+let SI = 0;          // scene index
+let running = true;
+let lastTs  = null;
+
+// Scene durations (ms)
+const SDUR = [3200, 8500, 8500, 8500, 11000];
+const NS   = SDUR.length;
+
+// Scene-to-scene transition
+let transTo = -1;
+let transA  = 0;
+
+// ── Utilities ─────────────────────────────────────────────────────────────
+const clamp  = (v,lo,hi) => Math.max(lo, Math.min(hi, v));
+const lerp   = (a,b,t)   => a + (b-a)*t;
+const sin01  = (f,ph=0)  => (Math.sin(GT*f+ph)+1)*0.5;
+const easeO3 = x => 1 - Math.pow(1-x,3);
+const easeIO = x => x<.5 ? 4*x*x*x : 1-Math.pow(-2*x+2,3)/2;
+
+// Fade progress 0→1 for text appearing at `at` ms within current scene
+const fp = (at, dur=550) => easeO3(clamp((ST-at)/dur,0,1));
+
+// Rounded rect path helper (no roundRect dependency)
+function rr(x,y,w,h,r) {
+  c.beginPath();
+  c.moveTo(x+r,y);
+  c.lineTo(x+w-r,y);   c.arcTo(x+w,y,   x+w,y+r,   r);
+  c.lineTo(x+w,y+h-r); c.arcTo(x+w,y+h, x+w-r,y+h, r);
+  c.lineTo(x+r,y+h);   c.arcTo(x,  y+h, x,  y+h-r, r);
+  c.lineTo(x,y+r);     c.arcTo(x,  y,   x+r,y,     r);
+  c.closePath();
+}
+
+// ── Stars (shared) ────────────────────────────────────────────────────────
+const STARS = Array.from({length:110}, () => ({
+  x: Math.random()*W, y: Math.random()*H*0.7,
+  r: 0.5+Math.random()*1.8,
+  tw: Math.random()*Math.PI*2,
+  sp: 0.001+Math.random()*0.002,
+}));
+function drawStars(alpha=1) {
+  c.save();
+  for (const s of STARS) {
+    const v = 0.4 + 0.6*((Math.sin(GT*s.sp*60+s.tw)+1)*0.5);
+    c.globalAlpha = alpha * v;
+    c.fillStyle = '#fff';
+    c.beginPath(); c.arc(s.x, s.y, s.r, 0, Math.PI*2); c.fill();
+  }
+  c.restore();
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  PATHOGEN CHARACTER
+//  Wobbly blob with flagella, expressive face
+//  expression: 'smug' | 'excited' | 'thriving' | 'neutral'
+// ═══════════════════════════════════════════════════════════════════════════
+function drawPathogen(x, y, r, wph, expr='smug', scl=1, tilt=0) {
+  c.save();
+  c.translate(x,y); c.rotate(tilt); c.scale(scl,scl);
+
+  const w = wph;
+  // Flagella (drawn behind body)
+  c.lineCap='round';
+  const FANGS = [0.35,1.28,2.2,3.55,4.62,5.50];
+  for (let i=0;i<FANGS.length;i++) {
+    const a  = FANGS[i];
+    const fx = Math.cos(a)*r, fy = Math.sin(a)*r;
+    const fl = r*(0.55+0.25*(i%2));
+    const wv = Math.sin(GT*0.0045+i*1.3+w)*14;
+    c.beginPath(); c.moveTo(fx,fy);
+    c.bezierCurveTo(
+      fx+Math.cos(a+0.45)*fl*0.5+wv*0.25, fy+Math.sin(a+0.45)*fl*0.5+wv*0.25,
+      fx+Math.cos(a+0.90)*fl*0.82+wv*0.6, fy+Math.sin(a+0.90)*fl*0.82+wv*0.6,
+      fx+Math.cos(a+1.25)*fl,              fy+Math.sin(a+1.25)*fl
+    );
+    c.strokeStyle='#3a8010'; c.lineWidth=1.8; c.stroke();
+  }
+
+  // Body blob
+  const N=14;
+  c.beginPath();
+  for (let i=0;i<=N;i++) {
+    const a = (i/N)*Math.PI*2;
+    const fr = r*(1+0.14*Math.sin(3*a+w)+0.09*Math.sin(7*a-w*1.3+1)+0.06*Math.cos(5*a+w*0.8));
+    i===0 ? c.moveTo(Math.cos(a)*fr,Math.sin(a)*fr) : c.lineTo(Math.cos(a)*fr,Math.sin(a)*fr);
+  }
+  c.closePath();
+  const g = c.createRadialGradient(-r*.25,-r*.3,0,0,0,r*1.1);
+  g.addColorStop(0,'#b0f040'); g.addColorStop(0.5,'#6cc420'); g.addColorStop(1,'#2a6e08');
+  c.fillStyle=g; c.fill();
+  c.strokeStyle='#1c5004'; c.lineWidth=2.2; c.stroke();
+
+  // Nucleus hint
+  c.save(); c.globalAlpha=0.28;
+  c.beginPath(); c.ellipse(r*.1,r*.1,r*.3,r*.23,0.35,0,Math.PI*2);
+  c.fillStyle='#50a010'; c.fill(); c.restore();
+
+  // Eyes
+  const ey=-r*.16, ex=r*.24;
+  for (const side of [-1,1]) {
+    c.beginPath(); c.ellipse(side*ex,ey,r*.13,r*.16,0,0,Math.PI*2);
+    c.fillStyle='#fff'; c.fill();
+    c.beginPath(); c.ellipse(side*ex-side*r*.03,ey+r*.02,r*.076,r*.1,0,0,Math.PI*2);
+    c.fillStyle='#111'; c.fill();
+    c.beginPath(); c.arc(side*ex-side*r*.03+r*.03,ey-r*.03,r*.025,0,Math.PI*2);
+    c.fillStyle='#fff'; c.fill();
+  }
+
+  // Eyebrows
+  c.strokeStyle='#1a4e04'; c.lineWidth=2.4; c.lineCap='round';
+  if (expr==='smug'||expr==='thriving') {
+    // arrogant raised inner
+    for (const side of [-1,1]) {
+      c.beginPath();
+      c.moveTo(side*(ex-r*.12), ey-r*.28+(side>0?r*.06:0));
+      c.lineTo(side*(ex+r*.12), ey-r*.28-(side>0?r*.06:0));
+      c.stroke();
+    }
+  } else if (expr==='excited') {
+    for (const side of [-1,1]) {
+      c.beginPath();
+      c.moveTo(side*(ex-r*.12), ey-r*.34); c.lineTo(side*(ex+r*.12), ey-r*.36); c.stroke();
+    }
+  } else {
+    for (const side of [-1,1]) {
+      c.beginPath();
+      c.moveTo(side*(ex-r*.12), ey-r*.28); c.lineTo(side*(ex+r*.12), ey-r*.28); c.stroke();
+    }
+  }
+
+  // Mouth
+  const my=r*.22;
+  if (expr==='smug') {
+    c.beginPath();
+    c.moveTo(-r*.2,my); c.bezierCurveTo(-r*.06,my+r*.1,r*.18,my+r*.12,r*.26,my);
+    c.strokeStyle='#1a4e04'; c.lineWidth=2.4; c.stroke();
+  } else if (expr==='excited'||expr==='thriving') {
+    c.beginPath(); c.arc(0,my-r*.04,r*.28,0.12,Math.PI-0.12);
+    c.fillStyle='#0a3a00'; c.fill();
+    c.fillStyle='#e8ffe0';
+    for (let i=-2;i<=2;i++) c.fillRect(i*r*.1-r*.04,my-r*.04,r*.08,r*.1);
+  } else {
+    c.beginPath(); c.moveTo(-r*.18,my); c.lineTo(r*.18,my);
+    c.strokeStyle='#1a4e04'; c.lineWidth=2; c.stroke();
+  }
+
+  c.restore();
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  SCENE 0  —  INTRO
+// ═══════════════════════════════════════════════════════════════════════════
+function drawScene0() {
+  // Background
+  const bg = c.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0,'#06061c'); bg.addColorStop(1,'#0e0e28');
+  c.fillStyle=bg; c.fillRect(0,0,W,H);
+  drawStars(0.85);
+
+  // Green radial glow center
+  c.save();
+  const gl = c.createRadialGradient(W/2,H*.55,0,W/2,H*.55,340);
+  gl.addColorStop(0,`rgba(90,200,20,${0.08+sin01(0.0003)*0.06})`);
+  gl.addColorStop(1,'rgba(50,140,10,0)');
+  c.fillStyle=gl; c.fillRect(0,0,W,H);
+  c.restore();
+
+  // "POV:"
+  const a1=fp(0,500);
+  c.save(); c.globalAlpha=a1;
+  c.font='italic bold 82px Georgia,serif';
+  c.textAlign='center'; c.textBaseline='top';
+  c.shadowColor='rgba(110,220,20,0.55)'; c.shadowBlur=28;
+  c.fillStyle='#aaee30'; c.fillText('POV:', W/2, H*.10);
+  c.restore();
+
+  // line 2
+  const a2=fp(700,600);
+  c.save(); c.globalAlpha=a2;
+  c.font='bold 52px Arial,sans-serif';
+  c.textAlign='center'; c.textBaseline='top'; c.shadowBlur=0;
+  c.fillStyle='#ffffff'; c.fillText("You're a pathogen", W/2, H*.26);
+  c.restore();
+
+  // line 3
+  const a3=fp(1300,600);
+  c.save(); c.globalAlpha=a3;
+  c.font='italic 42px Georgia,serif';
+  c.textAlign='center'; c.textBaseline='top';
+  c.fillStyle='#c8f070'; c.fillText('with big dreams and zero shame.', W/2, H*.38);
+  c.restore();
+
+  // Pathogen entrance
+  const pA=fp(900,800);
+  if (pA>0) {
+    const bounce=Math.sin(GT*0.0038*60)*9;
+    c.save(); c.globalAlpha=pA;
+    drawPathogen(W/2, H*.70+bounce, 60, GT*0.003, 'smug');
+    c.restore();
+  }
+
+  // "click or → to continue"
+  const a4=fp(2400,500);
+  c.save(); c.globalAlpha=a4*0.45;
+  c.font='15px Arial,sans-serif'; c.textAlign='center'; c.textBaseline='top';
+  c.fillStyle='#aaa'; c.fillText('click anywhere or press → to continue', W/2, H*.91);
+  c.restore();
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  SCENE 1  —  GETTING IN  (night ocean + cargo ship)
+// ═══════════════════════════════════════════════════════════════════════════
+function drawOcean(hy) {
+  // Ocean fill
+  const og=c.createLinearGradient(0,hy,0,H);
+  og.addColorStop(0,'rgba(8,36,72,0.96)'); og.addColorStop(1,'rgba(2,14,34,1)');
+  c.fillStyle=og; c.fillRect(0,hy,W,H-hy);
+  // 3 wave layers
+  for (let layer=0;layer<3;layer++) {
+    const wy=hy+22+layer*38, amp=9-layer*2, freq=0.008+layer*.003, sp=(0.00065+layer*.0004)*60;
+    c.beginPath(); c.moveTo(0,wy);
+    for (let x=0;x<=W;x+=4) {
+      const y=wy+Math.sin(x*freq+GT*sp)*amp+Math.sin(x*freq*1.7-GT*sp*.55)*amp*.4;
+      c.lineTo(x,y);
+    }
+    c.lineTo(W,H); c.lineTo(0,H); c.closePath();
+    c.fillStyle=`rgba(28,75,140,${0.14-layer*.04})`; c.fill();
+  }
+  // Moonlight shimmer on water
+  c.save();
+  const ml=c.createLinearGradient(W*.55,hy,W*.55,H);
+  ml.addColorStop(0,'rgba(200,220,255,0.06)'); ml.addColorStop(1,'rgba(200,220,255,0)');
+  c.fillStyle=ml;
+  c.beginPath(); c.ellipse(W*.62,hy+5,120,H-hy,0,0,Math.PI*2); c.fill();
+  c.restore();
+}
+
+function drawShip(x,y) {
+  c.save(); c.translate(x,y);
+
+  // Wake lines (left side of ship)
+  c.save(); c.globalAlpha=0.22; c.strokeStyle='#88b8e8'; c.lineWidth=2; c.lineCap='round';
+  for (const [dy,len] of [[28,90],[40,68]]) {
+    c.beginPath(); c.moveTo(-228,dy); c.quadraticCurveTo(-265,dy+14,-228-len,dy+22); c.stroke();
+  }
+  c.restore();
+
+  // Hull
+  c.fillStyle='#14142a';
+  c.beginPath(); c.moveTo(-228,0); c.lineTo(-208,44); c.lineTo(208,44); c.lineTo(228,0); c.closePath(); c.fill();
+
+  // Red waterline stripe
+  c.fillStyle='#8a1010';
+  c.beginPath(); c.moveTo(-220,4); c.lineTo(-205,20); c.lineTo(205,20); c.lineTo(220,4); c.closePath(); c.fill();
+
+  // Deck
+  c.fillStyle='#222238'; c.fillRect(-218,-6,436,10);
+
+  // Containers (coloured blocks)
+  const CBOXES = [
+    [-182,-42,50,28,'#c02828'], [-128,-42,50,28,'#1a50b0'], [-74,-42,50,28,'#228a28'], [-20,-42,50,28,'#c09020'], [34,-42,50,28,'#882280'],
+    [-168,-70,46,28,'#1a50b0'], [-118,-70,46,28,'#c02828'], [-68,-70,46,28,'#c09020'], [-18,-70,46,28,'#228a28'], [32,-70,46,28,'#882280'],
+    [-154,-98,42,28,'#228a28'], [-108,-98,42,28,'#882280'], [-62,-98,42,28,'#c02828'], [-16,-98,42,28,'#1a50b0'],
+  ];
+  for (const [bx,by,bw,bh,col] of CBOXES) {
+    c.fillStyle=col; c.fillRect(bx,by,bw,bh);
+    c.strokeStyle='rgba(0,0,0,0.35)'; c.lineWidth=0.8; c.strokeRect(bx,by,bw,bh);
+    // container ridge line
+    c.beginPath(); c.moveTo(bx+bw/2,by); c.lineTo(bx+bw/2,by+bh);
+    c.strokeStyle='rgba(0,0,0,0.18)'; c.stroke();
+  }
+
+  // Crane arm
+  c.strokeStyle='#2a2a3e'; c.lineWidth=5;
+  c.beginPath(); c.moveTo(-18,-98); c.lineTo(-18,-148); c.lineTo(80,-148); c.stroke();
+  c.beginPath(); c.moveTo(80,-148); c.lineTo(80,-90); c.stroke();
+  c.strokeStyle='#333348'; c.lineWidth=2;
+  c.beginPath(); c.moveTo(-18,-148); c.lineTo(80,-90); c.stroke();
+
+  // Bridge (right superstructure)
+  c.fillStyle='#181828'; c.fillRect(140,-108,62,102);
+  // Bridge windows
+  c.save(); c.globalAlpha=0.75;
+  c.fillStyle='#90c8f0'; c.fillRect(146,-94,50,14); // wide bridge window
+  c.globalAlpha=0.45;
+  c.fillStyle='#90c8f0'; c.fillRect(148,-76,46,12); c.restore();
+
+  // Funnel / smokestack
+  c.fillStyle='#0e0e1e'; c.fillRect(162,-148,20,42);
+  c.fillStyle='#3a0000'; c.fillRect(159,-156,26,12); // funnel band
+
+  // Smoke puffs
+  c.save();
+  for (let i=0;i<5;i++) {
+    const frac=((GT*0.00042+i*0.22)%1);
+    const sy=-148-frac*55, sr=7+frac*16, sa=(1-frac)*0.28;
+    c.globalAlpha=sa;
+    c.fillStyle='rgba(160,160,168,1)';
+    c.beginPath(); c.arc(172+Math.sin(i*1.3)*6,sy,sr,0,Math.PI*2); c.fill();
+  }
+  c.restore();
+
+  c.restore();
+}
+
+function drawScene1() {
+  // Background sky
+  const bg=c.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0,'#040c1c'); bg.addColorStop(0.5,'#081828'); bg.addColorStop(1,'#020c1c');
+  c.fillStyle=bg; c.fillRect(0,0,W,H);
+  drawStars(0.55);
+
+  // Moon
+  c.save();
+  c.fillStyle='rgba(230,235,245,0.9)';
+  c.beginPath(); c.arc(W*.78,H*.15,46,0,Math.PI*2); c.fill();
+  c.fillStyle='rgba(240,245,255,0.06)';
+  c.beginPath(); c.arc(W*.78+8,H*.15+6,40,0,Math.PI*2); c.fill(); // crater hint
+  c.restore();
+
+  const horizonY=H*.50;
+  drawOcean(horizonY);
+
+  // Step chip
+  const chipA=fp(0,500);
+  c.save(); c.globalAlpha=chipA;
+  rr(28,24,272,38,7); c.fillStyle='#1a68b0'; c.fill();
+  c.fillStyle='#fff'; c.font='bold 17px Arial'; c.textAlign='left'; c.textBaseline='middle';
+  c.fillText('STEP 1 — Getting In', 42,43);
+  c.restore();
+
+  // Heading
+  const hA=fp(150,550);
+  c.save(); c.globalAlpha=hA;
+  c.font='bold 64px Arial'; c.textAlign='center'; c.textBaseline='top';
+  c.shadowColor='rgba(0,0,0,0.5)'; c.shadowBlur=12;
+  c.fillStyle='#ffffff'; c.fillText('Getting In.', W/2, H*.04);
+  c.restore();
+
+  // Ship crosses from right → center-left
+  const prog=easeIO(clamp(ST/5500,0,1));
+  const shipX=lerp(W+280, W*.38, prog);
+  const shipY=horizonY+24;
+  drawShip(shipX, shipY);
+
+  // Pathogen on ship (on top of containers)
+  const pA=fp(1200,700);
+  if (pA>0) {
+    const bob=Math.sin(GT*.0038*60)*4;
+    c.save(); c.globalAlpha=pA;
+    drawPathogen(shipX-22, shipY-198+bob, 34, GT*.003, 'smug');
+
+    // speech bubble
+    const bA=fp(3200,600);
+    if (bA>0) {
+      c.globalAlpha=pA*bA;
+      c.fillStyle='rgba(255,255,255,0.93)';
+      rr(shipX+14, shipY-244, 170, 40, 9); c.fill();
+      // bubble tail
+      c.beginPath(); c.moveTo(shipX+18, shipY-204); c.lineTo(shipX+2, shipY-196); c.lineTo(shipX+32, shipY-204); c.closePath();
+      c.fillStyle='rgba(255,255,255,0.93)'; c.fill();
+      c.fillStyle='#222'; c.font='bold 13px Arial'; c.textAlign='left'; c.textBaseline='top';
+      c.fillText('No ticket needed  😎', shipX+22, shipY-235);
+    }
+    c.restore();
+  }
+
+  // Mango crate label
+  const mA=fp(2000,500);
+  if (mA>0 && prog>0.1) {
+    c.save(); c.globalAlpha=mA;
+    c.fillStyle='#f0c020'; c.font='bold 11px Arial'; c.textAlign='center';
+    c.fillText('🥭 MANGOES', shipX-55, shipY-142);
+    c.fillText('— 3 continents —', shipX-55, shipY-129);
+    c.restore();
+  }
+
+  // Narration panel 1
+  const n1=fp(2200,650);
+  if (n1>0) {
+    c.save(); c.globalAlpha=n1*0.88;
+    rr(W*.08, H*.73, W*.84, 58, 12); c.fillStyle='rgba(0,0,0,0.7)'; c.fill();
+    c.globalAlpha=n1;
+    c.font='21px Georgia,serif'; c.textAlign='center'; c.textBaseline='top'; c.fillStyle='#e8e8e8';
+    c.fillText('"Some guy shipped a crate of mangoes from three continents away', W/2, H*.735);
+    c.font='italic 21px Georgia,serif'; c.fillStyle='#b8ee48';
+    c.fillText('and you just... hitched a ride."', W/2, H*.765);
+    c.restore();
+  }
+
+  // Uber-style rating
+  const uA=fp(5500,700);
+  if (uA>0) {
+    const ux=W*.70, uy=H*.57;
+    c.save(); c.globalAlpha=uA;
+    rr(ux,uy,228,94,12); c.fillStyle='rgba(5,5,20,0.88)'; c.fill();
+    rr(ux,uy,228,94,12); c.strokeStyle='rgba(255,255,255,0.18)'; c.lineWidth=1; c.stroke();
+    c.fillStyle='#fff'; c.font='bold 13px Arial'; c.textAlign='left'; c.textBaseline='top';
+    c.fillText('🚢  Global Trade  ·  Ride', ux+12, uy+12);
+    c.fillStyle='#ffcc30'; c.font='bold 26px Arial';
+    c.fillText('⭐⭐⭐⭐⭐', ux+12, uy+38);
+    c.fillStyle='#aaa'; c.font='12px Arial';
+    c.fillText('"Five stars. Highly recommend."', ux+12, uy+72);
+    c.restore();
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  SCENE 2  —  FINDING REAL ESTATE  (diverse landscape)
+// ═══════════════════════════════════════════════════════════════════════════
+// Pre-compute random-dependent building layout (deterministic via index)
+const BLDGS = [10,65,125,185,248,312,375,430,488,545].map((dx,i) => ({
+  x: dx, h: 90+Math.sin(i*1.7+1)*65, w: 42+Math.sin(i*2.3)*8,
+}));
+
+function drawLandscape() {
+  const GY=H*.56; // ground line
+
+  // Sky
+  const sky=c.createLinearGradient(0,0,0,GY);
+  sky.addColorStop(0,'#0c1e32'); sky.addColorStop(1,'#1c4060');
+  c.fillStyle=sky; c.fillRect(0,0,W,GY);
+
+  // Drifting clouds
+  const cx0=(GT*.018)%(W+250)-125;
+  c.save(); c.globalAlpha=0.45; c.fillStyle='#6e90ae';
+  [[cx0,105,38],[cx0+460,82,30],[cx0+820,120,44]].forEach(([bx,by,r]) => {
+    [[-r*.8,-.35*r,r*.65],[0,0,r],[r*.9,-.28*r,r*.72],[r*1.6,.06*r,r*.55]].forEach(([dx,dy,dr]) => {
+      c.beginPath(); c.arc(bx+dx,by+dy,dr,0,Math.PI*2); c.fill();
+    });
+  });
+  c.restore();
+
+  // ── Zone 1: Mountains ───────────────────────────────────────────────────
+  const Z1=W*.21;
+  c.save();
+  c.beginPath();
+  c.moveTo(0,GY);
+  [[0,GY-105],[52,GY-195],[105,GY-145],[162,GY-270],[220,GY-190],[Z1,GY]].forEach(([px,py])=>c.lineTo(px,py));
+  c.closePath();
+  const mg=c.createLinearGradient(0,GY-270,0,GY);
+  mg.addColorStop(0,'#6e7e8e'); mg.addColorStop(0.4,'#4a5a6a'); mg.addColorStop(1,'#3a4a58');
+  c.fillStyle=mg; c.fill();
+  // Snow cap
+  c.fillStyle='#dde8f4';
+  c.beginPath(); c.moveTo(148,GY-238); c.lineTo(162,GY-270); c.lineTo(178,GY-238); c.closePath(); c.fill();
+  c.restore();
+
+  // ── Zone 2: Forest ──────────────────────────────────────────────────────
+  const Z2=W*.41;
+  c.fillStyle='#162e12'; c.fillRect(Z1,GY-15,Z2-Z1,H-GY+15);
+  for (let tx=Z1+18;tx<Z2;tx+=34) {
+    const th=75+Math.sin(tx*.09+1)*28;
+    // Tree shadow
+    c.fillStyle='#0c2009';
+    c.beginPath();
+    c.moveTo(tx,GY); c.lineTo(tx-22,GY-th*.52); c.lineTo(tx-14,GY-th*.52); c.lineTo(tx-18,GY-th*.72);
+    c.lineTo(tx-10,GY-th*.72); c.lineTo(tx,GY-th); c.lineTo(tx+10,GY-th*.72); c.lineTo(tx+18,GY-th*.72);
+    c.lineTo(tx+14,GY-th*.52); c.lineTo(tx+22,GY-th*.52); c.closePath(); c.fill();
+    // Tree highlight
+    c.fillStyle='#1e4a18';
+    c.beginPath(); c.moveTo(tx,GY-th); c.lineTo(tx-6,GY-th*.76); c.lineTo(tx+6,GY-th*.76); c.closePath(); c.fill();
+  }
+
+  // ── Zone 3: Wetlands ───────────────────────────────────────────────────
+  const Z3=W*.60;
+  c.fillStyle='#1e3c14'; c.fillRect(Z2,GY-8,Z3-Z2,H-GY+8);
+  // Water patches
+  c.save(); c.globalAlpha=0.6;
+  const wg=c.createLinearGradient(0,GY,0,H);
+  wg.addColorStop(0,'#1a4868'); wg.addColorStop(1,'#0a2848');
+  c.fillStyle=wg;
+  for (let i=0;i<5;i++) {
+    c.beginPath(); c.ellipse(Z2+30+i*58, GY+28, 34, 14, 0, 0, Math.PI*2); c.fill();
+  }
+  c.restore();
+  // Reeds
+  for (let ri=0;ri<16;ri++) {
+    const rx=Z2+14+ri*17, rh=25+Math.sin(ri*.72)*13;
+    const sway=Math.sin(GT*.0022*60+ri*.8)*5;
+    c.beginPath(); c.moveTo(rx, GY-2);
+    c.quadraticCurveTo(rx+sway*.5, GY-rh*.5, rx+sway, GY-rh);
+    c.strokeStyle='#4a7a20'; c.lineWidth=2; c.lineCap='round'; c.stroke();
+    c.beginPath(); c.ellipse(rx+sway, GY-rh-4, 3, 9, 0, 0, Math.PI*2);
+    c.fillStyle='#5a4018'; c.fill();
+  }
+
+  // ── Zone 4: Coast ──────────────────────────────────────────────────────
+  const Z4=W*.77;
+  const sandG=c.createLinearGradient(Z3,0,Z4,0);
+  sandG.addColorStop(0,'#a08050'); sandG.addColorStop(1,'#b89462');
+  c.fillStyle=sandG; c.fillRect(Z3,GY-6,Z4-Z3,H-GY+6);
+  // Animated waves
+  c.save(); c.globalAlpha=0.65;
+  const cwg=c.createLinearGradient(0,GY+8,0,GY+55);
+  cwg.addColorStop(0,'#2a6caa'); cwg.addColorStop(1,'#184878');
+  c.fillStyle=cwg;
+  c.beginPath(); c.moveTo(Z3,GY+8);
+  for (let wx=Z3;wx<=Z4;wx+=4) {
+    c.lineTo(wx, GY+8+Math.sin(wx*.030+GT*.003*60)*7);
+  }
+  c.lineTo(Z4,H); c.lineTo(Z3,H); c.closePath(); c.fill();
+  c.restore();
+
+  // ── Zone 5: City ───────────────────────────────────────────────────────
+  c.fillStyle='#101018'; c.fillRect(Z4,GY-18,W-Z4,H-GY+18);
+  for (const b of BLDGS) {
+    const bx=Z4+b.x;
+    c.fillStyle='#181826'; c.fillRect(bx, GY-b.h, b.w, b.h);
+    c.strokeStyle='#242438'; c.lineWidth=0.8; c.strokeRect(bx, GY-b.h, b.w, b.h);
+    // Lit windows (deterministic flicker)
+    for (let wy=8;wy<b.h-8;wy+=16) {
+      for (let wx=4;wx<b.w-4;wx+=10) {
+        const lit=Math.sin(bx*.5+wy*.3+GT*.0008*60)>0.15;
+        if (lit) {
+          c.globalAlpha=0.35+Math.sin(GT*.0012*60+bx+wy)*.25;
+          c.fillStyle='#ffdd88'; c.fillRect(bx+wx, GY-b.h+wy, 7,9);
+        }
+      }
+    }
+    c.globalAlpha=1;
+  }
+
+  // Ground baseline
+  c.fillStyle='#0e1808'; c.fillRect(0,GY,W,H-GY);
+
+  // Zone labels
+  const lA=fp(1600,700);
+  if (lA>0) {
+    const zones=[
+      ['⛰  Mountains', Z1/2],
+      ['🌲  Forest',    (Z1+Z2)/2],
+      ['🌿  Wetlands',  (Z2+Z3)/2],
+      ['🌊  Coast',     (Z3+Z4)/2],
+      ['🏙  City',      (Z4+W)/2],
+    ];
+    c.save(); c.globalAlpha=lA*.8;
+    c.font='bold 14px Arial'; c.textAlign='center'; c.textBaseline='bottom';
+    for (const [lbl,lx] of zones) {
+      c.fillStyle='#e0ecff'; c.fillText(lbl, lx, GY-8);
+    }
+    c.restore();
+  }
+}
+
+function drawScene2() {
+  drawLandscape();
+
+  const GY=H*.56;
+
+  // Step chip
+  const chipA=fp(0,500);
+  c.save(); c.globalAlpha=chipA;
+  rr(28,24,310,38,7); c.fillStyle='#228822'; c.fill();
+  c.fillStyle='#fff'; c.font='bold 17px Arial'; c.textAlign='left'; c.textBaseline='middle';
+  c.fillText('STEP 2 — Finding Real Estate', 42,43);
+  c.restore();
+
+  // Heading
+  const hA=fp(180,550);
+  c.save(); c.globalAlpha=hA;
+  c.font='bold 60px Arial'; c.textAlign='center'; c.textBaseline='top';
+  c.shadowColor='rgba(0,0,0,0.6)'; c.shadowBlur=14;
+  c.fillStyle='#ffffff'; c.fillText('Finding Real Estate.', W/2, H*.03);
+  c.restore();
+
+  // Pathogen bouncing between zones
+  const Z_CENTERS=[W*.105,W*.31,W*.505,W*.685,W*.885];
+  const cycleMs=1700;
+  const cyc=ST/cycleMs;
+  const ci=Math.floor(cyc)%Z_CENTERS.length;
+  const ni=(ci+1)%Z_CENTERS.length;
+  const frac=cyc%1;
+  const eased=easeIO(frac);
+  const pX=lerp(Z_CENTERS[ci], Z_CENTERS[ni], eased);
+  const arc=-Math.sin(frac*Math.PI)*68;   // jump arc
+  const pY=GY-58+arc;
+
+  const pA=fp(400,600);
+  c.save(); c.globalAlpha=pA;
+  drawPathogen(pX, pY, 36, GT*.003, 'excited');
+
+  // "Niche Available!" above current zone
+  c.globalAlpha=pA*(0.55+Math.sin(GT*.0040*60)*0.45);
+  c.fillStyle='#ffe830'; c.font='bold 13px Arial'; c.textAlign='center'; c.textBaseline='bottom';
+  c.fillText('🏡 Niche Available!', Z_CENTERS[ci], GY-98);
+  c.restore();
+
+  // Narration 1
+  const n1=fp(1800,650);
+  if (n1>0) {
+    c.save(); c.globalAlpha=n1*.88;
+    rr(W*.07, H*.73, W*.86, 58, 12); c.fillStyle='rgba(0,0,0,0.72)'; c.fill();
+    c.globalAlpha=n1;
+    c.font='20px Georgia,serif'; c.textAlign='center'; c.textBaseline='top';
+    c.fillStyle='#e8e8e8';
+    c.fillText('"Honestly embarrassing how many options you have.', W/2, H*.735);
+    c.font='italic 20px Georgia,serif'; c.fillStyle='#b0f060';
+    c.fillText('Mountains, forests, wetlands, coasts AND a city."', W/2, H*.765);
+    c.restore();
+  }
+
+  // Narration 2
+  const n2=fp(4800,650);
+  if (n2>0) {
+    c.save(); c.globalAlpha=n2*.88;
+    rr(W*.07, H*.845, W*.86, 40, 12); c.fillStyle='rgba(0,0,0,0.72)'; c.fill();
+    c.globalAlpha=n2;
+    c.font='italic 20px Georgia,serif'; c.textAlign='center'; c.textBaseline='top'; c.fillStyle='#c8f080';
+    c.fillText('"You just pick a nice little eco-niche and start telling hosts you\'ll only stay a few weeks."', W/2, H*.851);
+    c.restore();
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  SCENE 3  —  THRIVING  (warm/humid, multiplication)
+// ═══════════════════════════════════════════════════════════════════════════
+// Child pathogens spawned over time
+const CHILDREN = [];
+let lastSpawn = 0;
+
+function maybeSpawn() {
+  if (GT - lastSpawn > 380 && CHILDREN.length < 22) {
+    const ang=Math.random()*Math.PI*2;
+    const spd=0.28+Math.random()*.7;
+    CHILDREN.push({
+      x: W/2+(Math.random()-.5)*60,
+      y: H*.50+(Math.random()-.5)*60,
+      vx: Math.cos(ang)*spd,
+      vy: Math.sin(ang)*spd,
+      r: 7+Math.random()*14,
+      life: 1,
+      decay: 0.0004+Math.random()*.0006,
+      wph: Math.random()*Math.PI*2,
+    });
+    lastSpawn=GT;
+  }
+  for (let i=CHILDREN.length-1;i>=0;i--) {
+    const p=CHILDREN[i];
+    p.x+=p.vx; p.y+=p.vy; p.life-=p.decay*16;
+    p.wph+=0.006;
+    if (p.life<=0) CHILDREN.splice(i,1);
+  }
+}
+
+// Ambient heat particles
+const HEAT = Array.from({length:32},()=>({
+  x:Math.random()*W, y:H*.5+Math.random()*H*.5,
+  vy:-(0.18+Math.random()*.38), life:Math.random(), r:3+Math.random()*9,
+}));
+
+function drawScene3() {
+  // Warm background
+  const bg=c.createRadialGradient(W/2,H*.35,0,W/2,H/2,W*.7);
+  bg.addColorStop(0,'#3c1200'); bg.addColorStop(0.55,'#1a0800'); bg.addColorStop(1,'#080402');
+  c.fillStyle=bg; c.fillRect(0,0,W,H);
+
+  // Pulsing radial heat glow
+  c.save();
+  const hv=0.36+sin01(0.00032)*0.36;
+  const hg=c.createRadialGradient(W/2,H*.28,0,W/2,H*.4,W*.55);
+  hg.addColorStop(0,`rgba(220,90,0,${hv*.18})`);
+  hg.addColorStop(0.5,`rgba(180,55,0,${hv*.12})`);
+  hg.addColorStop(1,'rgba(100,18,0,0)');
+  c.fillStyle=hg; c.fillRect(0,0,W,H);
+  c.restore();
+
+  // Heat shimmer particles
+  c.save();
+  for (const p of HEAT) {
+    p.y+=p.vy; p.life-=0.0018;
+    if (p.y<0||p.life<=0) { p.x=Math.random()*W; p.y=H*.8+Math.random()*H*.2; p.life=.7+Math.random()*.3; }
+    c.globalAlpha=p.life*.1;
+    c.fillStyle='rgba(255,150,50,1)';
+    c.beginPath(); c.arc(p.x+Math.sin(GT*.003*60+p.y*.05)*12, p.y, p.r, 0, Math.PI*2); c.fill();
+  }
+  c.restore();
+
+  // Step chip
+  const chipA=fp(0,500);
+  c.save(); c.globalAlpha=chipA;
+  rr(28,24,208,38,7); c.fillStyle='#c04010'; c.fill();
+  c.fillStyle='#fff'; c.font='bold 17px Arial'; c.textAlign='left'; c.textBaseline='middle';
+  c.fillText('STEP 3 — Thriving', 42,43);
+  c.restore();
+
+  // Heading
+  const hA=fp(150,550);
+  c.save(); c.globalAlpha=hA;
+  c.font='bold 76px Arial'; c.textAlign='center'; c.textBaseline='top';
+  c.shadowColor='rgba(255,100,0,0.55)'; c.shadowBlur=30;
+  c.fillStyle='#ffbb50'; c.fillText('Thriving.', W/2, H*.04);
+  c.restore();
+
+  // Spawn and update children
+  if (ST>1200) maybeSpawn();
+
+  // Draw child pathogens
+  c.save();
+  for (const p of CHILDREN) {
+    c.globalAlpha=p.life*.65;
+    drawPathogen(p.x, p.y, p.r, p.wph, 'smug');
+  }
+  c.restore();
+
+  // Main pathogen (growing)
+  const multP=clamp((ST-1200)/5000,0,1);
+  const mainR=52*(1+multP*.65);
+  const bob=Math.sin(GT*.002*60)*7;
+  drawPathogen(W/2, H*.50+bob, mainR, GT*.002, 'thriving');
+
+  // Temperature indicator
+  const iA=fp(2000,700);
+  if (iA>0) {
+    c.save(); c.globalAlpha=iA;
+    const tx=W*.06, ty=H*.30;
+    rr(tx,ty,148,112,10); c.fillStyle='rgba(0,0,0,0.65)'; c.fill();
+    c.fillStyle='#ffaa40'; c.font='bold 14px Arial'; c.textAlign='left'; c.textBaseline='top';
+    c.fillText('🌡  Temperature', tx+10, ty+12);
+    const temp=Math.floor(28+multP*8);
+    c.fillStyle='#ff6822'; c.font='bold 36px Arial';
+    c.fillText(`${temp}°C`, tx+10, ty+42);
+    c.fillStyle='#333'; c.fillRect(tx+10,ty+88,128,14);
+    const tr=Math.floor(180+multP*75), tg=Math.floor(80-multP*60);
+    c.fillStyle=`rgb(${tr},${tg},18)`;
+    c.fillRect(tx+10,ty+88,128*(0.48+multP*.52),14);
+    c.restore();
+  }
+
+  // Humidity indicator
+  const hIA=fp(2500,700);
+  if (hIA>0) {
+    c.save(); c.globalAlpha=hIA;
+    const hx=W*.84, hy=H*.30;
+    rr(hx,hy,148,112,10); c.fillStyle='rgba(0,0,0,0.65)'; c.fill();
+    c.fillStyle='#60aaff'; c.font='bold 14px Arial'; c.textAlign='left'; c.textBaseline='top';
+    c.fillText('💧 Humidity', hx+10, hy+12);
+    const hum=Math.floor(72+multP*20);
+    c.fillStyle='#38c8ff'; c.font='bold 36px Arial';
+    c.fillText(`${hum}%`, hx+10, hy+42);
+    c.fillStyle='#333'; c.fillRect(hx+10,hy+88,128,14);
+    c.fillStyle='#38a8ff';
+    c.fillRect(hx+10,hy+88,128*(0.48+multP*.45),14);
+    c.restore();
+  }
+
+  // Narration 1
+  const n1=fp(1600,650);
+  if (n1>0) {
+    c.save(); c.globalAlpha=n1*.88;
+    rr(W*.1, H*.76, W*.8, 46, 12); c.fillStyle='rgba(0,0,0,0.72)'; c.fill();
+    c.globalAlpha=n1; c.font='italic 23px Georgia,serif'; c.textAlign='center'; c.textBaseline='top';
+    c.fillStyle='#ffd090';
+    c.fillText('"Warm. Humid. Basically a spa day — for your life cycle."', W/2, H*.765);
+    c.restore();
+  }
+  // Narration 2
+  const n2=fp(4800,650);
+  if (n2>0) {
+    c.save(); c.globalAlpha=n2*.88;
+    rr(W*.1, H*.865, W*.8, 42, 12); c.fillStyle='rgba(0,0,0,0.72)'; c.fill();
+    c.globalAlpha=n2; c.font='bold 22px Arial'; c.textAlign='center'; c.textBaseline='top';
+    c.fillStyle='#ff7050';
+    c.fillText('"You stop being a visitor and start being a  P R O B L E M."', W/2, H*.872);
+    c.restore();
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  SCENE 4  —  THE EQUATION  (finale)
+// ═══════════════════════════════════════════════════════════════════════════
+const EQ = [
+  { text:'🚢  Free ride',               col:'#60aaff', at:400,  y:H*.20, sz:42, bold:true  },
+  { text:'+',                           col:'#888',    at:1300, y:H*.29, sz:32, bold:false },
+  { text:'🌍  too many neighborhoods',  col:'#78d828', at:1600, y:H*.36, sz:42, bold:true  },
+  { text:'+',                           col:'#888',    at:2600, y:H*.45, sz:32, bold:false },
+  { text:'☀️  perfect weather',         col:'#ffa838', at:2900, y:H*.52, sz:42, bold:true  },
+  { text:'=',                           col:'#888',    at:3900, y:H*.61, sz:36, bold:false },
+  { text:"you're not leaving.",         col:'#ff3a3a', at:4300, y:H*.68, sz:56, bold:true  },
+];
+
+function drawScene4() {
+  const bg=c.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0,'#050508'); bg.addColorStop(1,'#0c0c16');
+  c.fillStyle=bg; c.fillRect(0,0,W,H);
+  drawStars(0.45);
+
+  // Pulsing dark-red glow at center-bottom
+  c.save();
+  c.globalAlpha=0.04+sin01(0.0003)*0.06;
+  const rg=c.createRadialGradient(W/2,H,0,W/2,H,W*.6);
+  rg.addColorStop(0,'rgba(200,20,40,0.6)'); rg.addColorStop(1,'rgba(150,0,20,0)');
+  c.fillStyle=rg; c.fillRect(0,0,W,H);
+  c.restore();
+
+  // Label
+  const lA=fp(0,500);
+  c.save(); c.globalAlpha=lA;
+  c.font='italic 28px Georgia,serif'; c.textAlign='center'; c.textBaseline='top';
+  c.fillStyle='#888'; c.fillText('The equation writes itself:', W/2, H*.08);
+  c.restore();
+
+  // Equation parts
+  for (const p of EQ) {
+    const a=fp(p.at,550);
+    if (a<=0) continue;
+    c.save(); c.globalAlpha=a;
+    if (p.bold) { c.shadowColor=p.col; c.shadowBlur=18; }
+    c.font=`${p.bold?'bold ':''}${p.sz}px ${p.bold?'Arial,sans-serif':'Arial,sans-serif'}`;
+    c.textAlign='center'; c.textBaseline='top'; c.fillStyle=p.col;
+    c.fillText(p.text, W/2, p.y);
+    c.restore();
+  }
+
+  // Divider line between equation and final message
+  const dlA=fp(5500,600);
+  if (dlA>0) {
+    c.save(); c.globalAlpha=dlA*.4;
+    c.strokeStyle='#444'; c.lineWidth=1;
+    c.beginPath(); c.moveTo(W*.15,H*.79); c.lineTo(W*.85,H*.79); c.stroke();
+    c.restore();
+  }
+
+  // Final message
+  const fA=fp(6000,800);
+  if (fA>0) {
+    c.save(); c.globalAlpha=fA*.9;
+    rr(W*.07,H*.81,W*.86,90,14); c.fillStyle='rgba(0,0,0,0.75)'; c.fill();
+    c.globalAlpha=fA;
+    c.textAlign='center'; c.textBaseline='top';
+    c.font='22px Georgia,serif'; c.fillStyle='#d0d8f0';
+    c.fillText("Wealthy, well-connected, climatically blessed nations", W/2, H*.818);
+    c.fillText("didn't build the world's best biosecurity.", W/2, H*.848);
+    c.font='italic bold 22px Georgia,serif'; c.fillStyle='#ff7860';
+    c.fillText("They accidentally built the world's best pathogen welcome package.", W/2, H*.878);
+    c.restore();
+  }
+
+  // Satisfied pathogen in bottom-right with a "home" flag
+  const pA=fp(5000,700);
+  if (pA>0) {
+    const tilt=Math.sin(GT*.0022*60)*.07;
+    c.save(); c.globalAlpha=pA;
+    drawPathogen(W*.87, H*.66, 50, GT*.002, 'thriving', 1, tilt);
+    c.font='bold 30px Arial'; c.textAlign='center'; c.textBaseline='bottom';
+    c.fillText('🏠', W*.87, H*.55);
+    c.restore();
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  CREDIT BAR
+// ═══════════════════════════════════════════════════════════════════════════
+function drawCredit() {
+  const bw=448, bh=28, bx=W-bw-8, by=H-bh-8;
+  c.save();
+  c.fillStyle='#00c8c8';
+  c.fillRect(bx, by, bw, bh);
+  c.fillStyle='#000';
+  c.font='bold 12px "Courier New",Courier,monospace';
+  c.textBaseline='middle';
+  c.textAlign='left';
+  c.fillText('Animation Designed by Hafiz Umair Masood Awan', bx+10, by+bh/2);
+  c.restore();
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  SCENE MANAGER  +  RENDER  +  LOOP
+// ═══════════════════════════════════════════════════════════════════════════
+const SCENES = [drawScene0, drawScene1, drawScene2, drawScene3, drawScene4];
+
+function render() {
+  c.clearRect(0,0,W,H);
+  if (ROM) {
+    // Static fallback
+    c.fillStyle='#080810'; c.fillRect(0,0,W,H);
+    drawStars(0.6);
+    c.font='bold 52px Georgia,serif'; c.textAlign='center'; c.textBaseline='middle';
+    c.fillStyle='#aaee30'; c.fillText('POV: Pathogen  🦠', W/2, H/2-40);
+    c.font='28px Georgia,serif'; c.fillStyle='#ccc';
+    c.fillText('with big dreams and zero shame.', W/2, H/2+20);
+    return;
+  }
+
+  SCENES[SI]();
+  drawCredit();
+
+  // Transition fade-to-black overlay
+  if (transA>0) {
+    c.save(); c.globalAlpha=transA; c.fillStyle='#000'; c.fillRect(0,0,W,H); c.restore();
+  }
+}
+
+function loop(ts=0) {
+  if (!running) return;
+  if (lastTs===null) lastTs=ts;
+  const dt=Math.min(ts-lastTs, 50);
+  lastTs=ts; GT+=dt; ST+=dt;
+
+  // Auto-advance when scene duration elapsed
+  if (ST>=SDUR[SI] && transTo<0) {
+    transTo=(SI+1)%NS; transA=0;
+  }
+
+  // Transition: fade out → switch → fade in
+  if (transTo>=0) {
+    transA+=dt/320;
+    if (transA>=1) {
+      SI=transTo; ST=0; transTo=-1; transA=0;
+      updateDots();
+    }
+  }
+
+  render();
+  requestAnimationFrame(loop);
+}
+
+// ── Controls ──────────────────────────────────────────────────────────────
+function goTo(idx) {
+  SI=((idx%NS)+NS)%NS; ST=0; transTo=-1; transA=0; updateDots();
+}
+
+const dotsEl=document.getElementById('dots');
+for (let i=0;i<NS;i++) {
+  const d=document.createElement('div');
+  d.className='pdot'+(i===0?' on':'');
+  d.addEventListener('click',()=>goTo(i));
+  dotsEl.appendChild(d);
+}
+function updateDots() {
+  document.querySelectorAll('.pdot').forEach((d,i)=>d.classList.toggle('on',i===SI));
+}
+
+document.getElementById('prevBtn').addEventListener('click', ()=>goTo(SI-1));
+document.getElementById('nextBtn').addEventListener('click', ()=>goTo(SI+1));
+document.getElementById('pauseBtn').addEventListener('click', ()=>{
+  running=!running;
+  document.getElementById('pauseBtn').textContent=running?'⏸':'▶';
+  if (running) { lastTs=null; requestAnimationFrame(loop); }
+});
+cv.addEventListener('click', ()=>goTo(SI+1));
+document.addEventListener('keydown', e=>{
+  if (e.key==='ArrowRight'||e.key===' ') { goTo(SI+1); e.preventDefault(); }
+  else if (e.key==='ArrowLeft') { goTo(SI-1); e.preventDefault(); }
+  else if (e.key==='p') {
+    running=!running;
+    document.getElementById('pauseBtn').textContent=running?'⏸':'▶';
+    if (running) { lastTs=null; requestAnimationFrame(loop); }
+  }
+});
+
+requestAnimationFrame(loop);
+
+// ── MediaRecorder — capture canvas to video ───────────────────────────────
+(function() {
+  const btn = document.getElementById('recBtn');
+  let recorder = null;
+  let chunks   = [];
+
+  // Total animation duration + 1 s tail buffer
+  const TOTAL_MS = SDUR.reduce((a,b) => a+b, 0) + 1200;
+
+  // Pick best supported MIME type (MP4 first, then WebM)
+  function bestMime() {
+    const candidates = [
+      'video/mp4;codecs=avc1',
+      'video/mp4',
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8',
+      'video/webm',
+    ];
+    return candidates.find(m => MediaRecorder.isTypeSupported(m)) || 'video/webm';
+  }
+
+  function startRec() {
+    const mime = bestMime();
+    const ext  = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
+
+    // Reset animation to scene 0
+    goTo(0);
+    if (!running) {
+      running = true;
+      lastTs  = null;
+      requestAnimationFrame(loop);
+      document.getElementById('pauseBtn').textContent = '⏸';
+    }
+
+    chunks = [];
+    const stream = cv.captureStream(30);   // 30 fps canvas stream
+    recorder = new MediaRecorder(stream, {
+      mimeType: mime,
+      videoBitsPerSecond: 10_000_000,      // 10 Mbps — high quality
+    });
+
+    recorder.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
+
+    recorder.onstop = () => {
+      const blob = new Blob(chunks, { type: mime });
+      const url  = URL.createObjectURL(blob);
+      const a    = document.createElement('a');
+      a.href     = url;
+      a.download = `pathogen_pov.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+
+      btn.textContent = '⏺ Record';
+      btn.classList.remove('recording');
+      recorder = null;
+    };
+
+    recorder.start(200);   // collect data every 200 ms
+    btn.textContent = '⏹ Stop';
+    btn.classList.add('recording');
+
+    // Auto-stop when full animation has played
+    setTimeout(() => { if (recorder && recorder.state === 'recording') recorder.stop(); }, TOTAL_MS);
+  }
+
+  function stopRec() {
+    if (recorder && recorder.state === 'recording') recorder.stop();
+  }
+
+  btn.addEventListener('click', () => {
+    if (recorder && recorder.state === 'recording') stopRec();
+    else startRec();
+  });
+})();
+</script>
+</body>
+</html>
