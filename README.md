@@ -1,4 +1,4 @@
-# Pathogen POV — The Invasibility Story
+# Pathogen POV: The Invasibility Story
 
 A 5-act HTML5 Canvas animation that tells the science of pathogen invasibility from the pathogen's own (very smug) perspective.
 
@@ -8,11 +8,11 @@ A 5-act HTML5 Canvas animation that tells the science of pathogen invasibility f
 
 ## What Is This?
 
-Based on peer-reviewed research on **The Invasibility Equation** — three factors that determine how susceptible an ecosystem is to invasive pathogens:
+Based on peer-reviewed research on **The Invasibility Equation** - three factors that determine how susceptible an ecosystem is to invasive pathogens:
 
-- **Environmental Heterogeneity** — diverse landscapes offer more ecological niches for pathogens to exploit
-- **Human Activity** — global trade and travel act as free express delivery for uninvited microscopic guests
-- **Climate** — warmer, more humid conditions accelerate pathogen life cycles and expand their geographic range
+- **Environmental Heterogeneity** - diverse landscapes offer more ecological niches for pathogens to exploit
+- **Human Activity** - global trade and travel act as free express delivery for uninvited microscopic guests
+- **Climate** - warmer, more humid conditions accelerate pathogen life cycles and expand their geographic range
 
 The animation translates this science into a humorous first-person pathogen narrator with big dreams and zero shame.
 
