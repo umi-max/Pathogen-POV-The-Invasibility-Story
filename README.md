@@ -2,7 +2,7 @@
 
 A 5-act HTML5 Canvas animation that tells the science of pathogen invasibility from the pathogen's own (very smug) perspective.
 
-**Live Demo:** https://umi-max.github.io/pathogen-pov
+**Live Demo:** [https://umi-max.github.io/pathogen-pov](https://youtu.be/EdimHvr1u6s)
 
 ---
 
